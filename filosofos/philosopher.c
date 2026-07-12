@@ -17,10 +17,10 @@ typedef enum
 
 // [MONITOR]
 typedef struct{
-        int mounth_rice; //Define arro
+        int initial_rice;
         int current_rice; //Define cuanto arroz queda, si < 0 entonces termina el hilo
 
-	const p_state states[PHI_NUM];
+	p_state states[PHI_NUM];
 
 	sem_t philosophers[PHI_NUM];
 
@@ -35,10 +35,10 @@ monitor_t m;
 void init_monitor(monitor* m, int size);
 void destroy_monitor(monitor* m);
 
-void left(int i, int size);
-void right(int i, int size);
+int left(int i, int size);
+int right(int i, int size);
 
-void test_chopstick(int i); //Está dentro de una función recurrente
+void test(int i); //Está dentro de una función recurrente
 void take_chopstick(int i); //Está dentro de una función recurrente
 void put_chopstick(int i); //Está dentro de una función recurrente
 
@@ -63,12 +63,6 @@ void init_monitor(monitor* m, int rice)
 		exit(EXIT_FAILURE);
 	}
 
-	for(int i = 0; i < PHI_NUM; i++)
-	{
-		states[i] = THINKING;
-		philosophers[i] = i+1;
-	}
-
 	if (pthread_mutex_init(&(m->feelings), NULL) != 0)
         {
                 perror("Error al iniciar el mutex que controla el cambio de estado\n");
@@ -77,7 +71,7 @@ void init_monitor(monitor* m, int rice)
 
 	for(int i = 0; i < PHI_NUM; i++)
 	{
-		states[i] = THINKING;
+		m->states[i] = THINKING;
 
 		if (sem_init(&(m->philosophers[i]),0,0) != 0)
 		{
@@ -92,7 +86,7 @@ void destroy_monitor(monitor* m)
 //      free(m);
 }
 
-int left(int* i, int size)
+int left(int i, int size)
 {
 	return (i - 1 + size) % size;
 }
@@ -102,7 +96,7 @@ int right(int i, int size)
 	return (i + 1) % size;
 }
 
-void test_chopstick(int i)
+void test(int i)
 {
 	if (m.states[i] == HUNGRY && m.states[left(i, PHI_NUM)] != EATING && m.states[right(i, PHI_NUM)] != EATING)
 	{
@@ -118,15 +112,17 @@ void take_chopstick(int i)
 	test(i);
 	pthread_mutex_unlock(&(m.feelings));
 
-	sem_wait(m.philosophers[i]);
+	sem_wait(&(m.philosophers[i]));
 }
 
 void put_chopstick(int i)
 {
 	pthread_mutex_lock(&(m.feelings));
 	m.states[i] = THINKING;
-	test(left(i));
-	test(right(i));
+	test(left(i, PHI_NUM));
+	test(right(i, PHI_NUM));
+
+	printf("<< Filósofo [%d] terminó de comer, va a pensar otra vez >>\n", i);
 	pthread_mutex_unlock(&(m.feelings));
 }
 
@@ -152,6 +148,16 @@ void eat(int i)
 {
 	printf("<< Filósofo [%d] comiendo... >>\n", i);
 
+	pthread_mutex_lock(&(m.rice_check));
+	if (m.current_rice <= 0)
+	{
+		printf("Pero ya no había arroz\n");
+		pthread_mutex_unlock(&(m.rice_check));
+		return;
+	}
+	pthread_mutex_unlock(&(m.rice_check));
+
+
 	float rice_multiplier = rand()%2 == 0 ? 1.0 : rand()%2 == 0? 0.75 : 1.25; //50% 25% 25%
 	int rice_ate = (int)ceil((float)(rand()%90 + 100) * rice_multiplier);
 
@@ -161,13 +167,15 @@ void eat(int i)
 
 	pthread_mutex_lock(&(m.rice_check));
 	m.current_rice -= rice_ate;
+	if (m.current_rice < 0)
+		m.current_rice = 0;
 	pthread_mutex_unlock(&(m.rice_check));
 }
 
 
 
 
-void* philosophers(void* arg)
+void* philosopher(void* arg)
 {
 	int i = (int)(intptr_t)arg;
 
@@ -175,11 +183,15 @@ void* philosophers(void* arg)
 	{
 		//Condición de salida gramos de arroz  <= 0
 		pthread_mutex_lock(&(m.rice_check));
+		printf("Arroz en el tazón [%dg/%dg]\n",m.current_rice , m.initial_rice);
 		if (m.current_rice <= 0)
+		{
+			pthread_mutex_unlock(&(m.rice_check));
 			break;
+		}
 		pthread_mutex_unlock(&(m.rice_check));
 
-		if (think() == 0)
+		if (think(i) == 0)
 			continue;
 
 		take_chopstick(i);
@@ -188,21 +200,19 @@ void* philosophers(void* arg)
 
 		put_chopstick(i);
 
-
-
 	}
-
-
-
+	printf("<< Filósofo [%d] se levantó de la mesa >>\n", i);
 }
 
 
 int main(){
+	srand((unsigned int)time(NULL));
+
 	pthread_t ps[PHI_NUM]; //ps por "philosophers"
-	monitor_init(&m, 10000); //10,000 gramos de arroz
+	init_monitor(&m, 1000); //1,000 gramos de arroz
 
 
-	for (int i = 0; i < PHI_NUM: i++)
+	for (int i = 0; i < PHI_NUM; i++)
 		if (pthread_create(&ps[i], NULL, philosopher,(void*)(intptr_t)i) != 0)
 		{
 			perror("Error al crear un filósofo\n");
@@ -211,14 +221,16 @@ int main(){
 
 
 	for (int i = 0; i < PHI_NUM; i++)
-		if (phtread_join(ps[i], NULL) != 0)
+		if (pthread_join(ps[i], NULL) != 0)
 		{
 			perror("Error al devolver un valor de un filósofo\n");
 			return 1;
 		}
 
 
-	printf("[EL MAIN TERMIINÓ]\n");
+	destroy_monitor(&m);
+
+	printf("[EL MAIN TERMINÓ]\n");
 	return 0;
 }
 
